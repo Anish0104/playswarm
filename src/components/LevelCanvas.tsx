@@ -10,6 +10,7 @@ import { drawLevel, type CanvasMode } from "./drawLevel";
 export type EditorTool = "select" | "platform" | "spike" | "spawn" | "goal";
 
 interface Props {
+  theme?: "dark" | "light";
   entities: LevelEntity[];
   mode: CanvasMode;
   tool: EditorTool;
@@ -128,7 +129,7 @@ function dragPreview(drag: Drag, point: CanvasPoint): LevelEntity | null {
 }
 
 export default function LevelCanvas({
-  entities, mode, tool, selectedId, onSelect, onEdit, telemetry, deathPoints, maxReachPx,
+  theme = "dark", entities, mode, tool, selectedId, onSelect, onEdit, telemetry, deathPoints, maxReachPx,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -146,7 +147,7 @@ export default function LevelCanvas({
       ? drag.current?.kind === "create" ? [...entities, ghost] : entities.map((entity) => entity.id === ghost.id ? ghost : entity)
       : entities;
     drawLevel(ctx, {
-      entities: sceneEntities, mode, selectedId, hoveredId: hoveredId.current, telemetry, deathPoints, maxReachPx,
+      theme, entities: sceneEntities, mode, selectedId, hoveredId: hoveredId.current, telemetry, deathPoints, maxReachPx,
       facing: facing.current,
     });
   });

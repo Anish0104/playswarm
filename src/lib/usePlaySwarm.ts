@@ -3,10 +3,11 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { soundEffects } from "@/lib/audio/soundEffects";
 import { applyGeometryPatches } from "@/lib/patches/applyPatch";
+import { summarizeLevelDiff } from "@/lib/patches/levelDiff";
 import { generateDeterministicDiagnosis, type DiagnosisInput } from "@/lib/patches/fallbackDiagnosis";
 import { PHYSICS_CONFIG } from "@/lib/physics/constants";
 import { buildDemoEntities } from "@/lib/physics/jumpMetrics";
-import type { LevelPreset } from "@/lib/physics/presets";
+import { LEVEL_PRESETS, type LevelPreset } from "@/lib/physics/presets";
 import { PlaySwarmSimulation, type SimulationMode, type SimulationTelemetry } from "@/lib/physics/simulation";
 import {
   createPatchedLevelVersion,
@@ -39,7 +40,7 @@ interface ActiveRun {
 }
 
 function swarmRandom() {
-  // Use the same randomized roster for comparisons across level versions.
+  // Use the same randomized roster for comparisons across level edits.
   let seed = 1;
   return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -60,6 +61,17 @@ async function requestDiagnosis(input: DiagnosisInput, levelName: string): Promi
     // The deterministic linter is also available when the browser is offline.
   }
   return { ...generateDeterministicDiagnosis(input), source: "fallback" };
+}
+
+function baseName(name: string) {
+  return name.replace(/\s+v\d+$/i, "").replace(/\s+\([^)]*\)$/, "").trim().toLowerCase();
+}
+
+/** Finds the preset a level (or any of its patched descendants) was created from. */
+function presetForLevel(level: LevelRow | null): LevelPreset | undefined {
+  if (!level) return undefined;
+  const name = baseName(level.name);
+  return LEVEL_PRESETS.find((preset) => baseName(preset.name) === name);
 }
 
 function mergeRows<T extends { id: string; created_at: string }>(current: T[], incoming: T[]): T[] {
@@ -84,6 +96,8 @@ export function usePlaySwarm() {
   const [running, setRunning] = useState(false);
   const [verification, setVerification] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [appliedChanges, setAppliedChanges] = useState<string[]>([]);
+  const [selectedPreset, setSelectedPreset] = useState<LevelPreset | null>(null);
 
   const operation = useRef(0);
   const active = useRef<ActiveRun | null>(null);
@@ -244,6 +258,7 @@ export function usePlaySwarm() {
   function edit(next: LevelEntity[]) {
     if (!level) return;
     setError(null);
+    setAppliedChanges([]);
     setDrafts((previous) => ({ ...previous, [level.id]: next }));
     setLastResults((previous) => ({ ...previous, [level.id]: undefined }));
     setDiagnoses((previous) => ({ ...previous, [level.id]: undefined }));
@@ -276,7 +291,7 @@ export function usePlaySwarm() {
     const token = stop();
     if (nextMode === "swarm" && draft) {
       setBusy(true);
-      setStatus("Saving version");
+      setStatus("Saving");
       const saved = await createPatchedLevelVersion(level, draft);
       setLevels((previous) => mergeRows(previous, [saved]));
       if (operation.current !== token) return;
@@ -297,12 +312,15 @@ export function usePlaySwarm() {
       setError("The proposed fix cannot be applied to this level.");
       return;
     }
+    const changes = summarizeLevelDiff(entities, updatedEntities);
     const token = stop();
     setBusy(true);
-    setStatus("Saving version");
+    setStatus("Applying fix");
     const saved = await createPatchedLevelVersion(level, updatedEntities);
     setLevels((previous) => mergeRows(previous, [saved]));
     if (operation.current !== token) return;
+    setDrafts((previous) => ({ ...previous, [level.id]: undefined }));
+    setAppliedChanges((previous) => [...previous, ...changes]);
     setLevel(saved);
     setBusy(false);
     soundEffects.playPatchApplied();
@@ -322,17 +340,30 @@ export function usePlaySwarm() {
     setHeatmapsHidden((previous) => ({ ...previous, [fresh.id]: true }));
     setPendingDiagnosis((previous) => ({ ...previous, [fresh.id]: undefined }));
     latestSwarm.current.delete(fresh.id);
+    setAppliedChanges([]);
     selectLevel(fresh);
     setFreshLevelId(fresh.id);
+  }
+
+  function loadPreset(preset: LevelPreset) {
+    setSelectedPreset(preset);
+    return openFreshLevel(() => createPresetLevel(preset.name, preset.entities), "Loading preset");
+  }
+
+  function reset() {
+    // Restore the original geometry of the preset this level came from, not a parent level.
+    const preset = selectedPreset ?? presetForLevel(level);
+    if (!preset || preset.id === "broken-chasm") {
+      return openFreshLevel(() => resetDemoLevel(DEMO_ENTITIES), "Restoring level");
+    }
+    return openFreshLevel(() => createPresetLevel(preset.name, preset.entities), "Restoring level");
   }
 
   return {
     level, levels, entities, runsByLevel, mode, telemetry: visibleTelemetry, recordedRun, deathPoints,
     diagnosis: diagnoses[levelId], analyzing: pendingDiagnosis[levelId] !== undefined,
-    status, running, busy, verification, error, hasDraft: Boolean(draft),
-    play, edit, enterEdit, acceptFix, selectLevel,
-    loadPreset: (preset: LevelPreset) => openFreshLevel(() => createPresetLevel(preset.name, preset.entities), "Loading preset"),
-    reset: () => openFreshLevel(() => resetDemoLevel(DEMO_ENTITIES), "Restoring demo"),
+    status, running, busy, verification, error, hasDraft: Boolean(draft), appliedChanges,
+    play, edit, enterEdit, acceptFix, selectLevel, loadPreset, reset,
     clearHeatmap: () => setHeatmapsHidden((previous) => ({ ...previous, [levelId]: true })),
   };
 }

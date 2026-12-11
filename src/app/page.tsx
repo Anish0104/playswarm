@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import LevelCanvas, { type EditorTool } from "@/components/LevelCanvas";
 import { soundEffects } from "@/lib/audio/soundEffects";
 import { applyGeometryPatches } from "@/lib/patches/applyPatch";
@@ -8,10 +8,52 @@ import { exportLevelJson, summarizeLevelDiff } from "@/lib/patches/levelDiff";
 import { computeJumpMetrics } from "@/lib/physics/jumpMetrics";
 import { LEVEL_PRESETS } from "@/lib/physics/presets";
 import { BOT_COUNT, usePlaySwarm } from "@/lib/usePlaySwarm";
-import type { LevelEntity, PlaytestRunRow } from "@/types/level";
+import type { LevelEntity } from "@/types/level";
 
 const { maxReachPx } = computeJumpMetrics();
 const getServerMuted = () => false;
+const THEME_KEY = "playswarm-theme";
+type Theme = "dark" | "light";
+const getServerTheme = (): Theme => "dark";
+const themeListeners = new Set<() => void>();
+let currentTheme: Theme | undefined;
+
+function getTheme(): Theme {
+  if (typeof window === "undefined") return getServerTheme();
+  if (currentTheme) return currentTheme;
+  try {
+    currentTheme = window.localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+  } catch {
+    currentTheme = getServerTheme();
+  }
+  return currentTheme;
+}
+
+function subscribeTheme(listener: () => void) {
+  function onStorage({ key }: StorageEvent) {
+    if (key !== null && key !== THEME_KEY) return;
+    currentTheme = undefined;
+    listener();
+  }
+
+  themeListeners.add(listener);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    themeListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function setTheme(theme: Theme) {
+  currentTheme = theme;
+  try {
+    window.localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // The theme still changes for the current session when storage is unavailable.
+  }
+  for (const listener of themeListeners) listener();
+}
+
 const TOOLS: { id: EditorTool; label: string; hint: string }[] = [
   { id: "select", label: "Move / Resize", hint: "Drag an entity to move it or drag a handle to resize." },
   { id: "platform", label: "+ Draw Platform", hint: "Drag on empty paper to draw a platform." },
@@ -19,13 +61,6 @@ const TOOLS: { id: EditorTool; label: string; hint: string }[] = [
   { id: "spawn", label: "Place Spawn", hint: "Click the board to place the spawn marker." },
   { id: "goal", label: "Place Goal", hint: "Click the board to place the goal marker." },
 ];
-
-function bestRun(runs: PlaytestRunRow[]) {
-  return runs.reduce<PlaytestRunRow | undefined>((best, run) => {
-    if (!run.bot_count) return best;
-    return !best || run.cleared_count / run.bot_count > best.cleared_count / best.bot_count ? run : best;
-  }, undefined);
-}
 
 function withoutVersion(name: string) {
   return name.replace(/\s+v\d+$/i, "");
@@ -41,8 +76,15 @@ export default function Home() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copied, setCopied] = useState<{ id: string; entities: LevelEntity[]; manualCopy?: string } | null>(null);
   const muted = useSyncExternalStore(soundEffects.subscribe, soundEffects.isMuted, getServerMuted);
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, getServerTheme);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", theme === "dark");
+  }, [theme]);
+
   const level = swarm.level;
-  const currentVersion = level?.version ?? 1;
   const editMode = swarm.mode === "edit";
   const entities = swarm.entities;
   const selected = entities.find(({ id }) => id === selectedId);
@@ -57,35 +99,17 @@ export default function Home() {
   const savedDiagnosis = recorded && recorded.cleared_count < 40 ? recorded.diagnosis_text : null;
   const diagnosisText = swarm.diagnosis?.diagnosisText ?? savedDiagnosis;
   const levelTitle = level ? withoutVersion(level.name) : "Broken Chasm";
-  const versionPills = swarm.levels.filter(({ name }) => withoutVersion(name) === levelTitle)
-    .sort((a, b) => a.version - b.version);
   const patches = swarm.diagnosis?.patches;
   const proposedChanges = useMemo(() => {
     if (!patches?.length) return [];
     const { updatedEntities } = applyGeometryPatches(entities, patches);
     return summarizeLevelDiff(entities, updatedEntities);
   }, [entities, patches]);
-  const diffByLevel = useMemo(() => {
-    const levels = new Map(swarm.levels.map((saved) => [saved.id, saved]));
-    const diffs = new Map<string, string[]>();
-    for (const saved of swarm.levels) {
-      const parent = saved.parent_level_id ? levels.get(saved.parent_level_id) : undefined;
-      if (parent) diffs.set(saved.id, summarizeLevelDiff(parent.entities_json, saved.entities_json));
-    }
-    return diffs;
-  }, [swarm.levels]);
   const copyStatus = copied?.id === level?.id && copied?.entities === entities ? copied : null;
 
   function resetTools() {
     setTool("select");
     setSelectedId(null);
-  }
-
-  function changeVersion(id: string) {
-    const next = swarm.levels.find((entry) => entry.id === id);
-    if (!next) return;
-    resetTools();
-    swarm.selectLevel(next);
   }
 
   function selectTool(next: EditorTool) {
@@ -100,7 +124,7 @@ export default function Home() {
 
   async function copyLevel() {
     if (!level) return;
-    const json = exportLevelJson(level.name, entities);
+    const json = exportLevelJson(levelTitle, entities);
     try {
       await navigator.clipboard.writeText(json);
       setCopied({ id: level.id, entities });
@@ -128,27 +152,18 @@ export default function Home() {
               ))}
             </select>
           </label>
-          <nav className="versions" aria-label="Level versions">
-            {swarm.levels.length === 0 && <span className="version-pill" data-active="true">v1</span>}
-            {versionPills.map((saved) => (
-              <button
-                key={saved.id}
-                className="version-pill"
-                data-active={saved.id === level?.id}
-                aria-pressed={saved.id === level?.id}
-                title={saved.name}
-                onClick={() => changeVersion(saved.id)}
-              >v{saved.version}</button>
-            ))}
-          </nav>
           <div className="topbar-actions">
-            <button className="reset-button" title="Restore Broken Chasm v1" disabled={!level || swarm.busy}
-              onClick={() => { resetTools(); void swarm.reset(); }}>Reset v1</button>
+            <button className="reset-button" disabled={!level || swarm.busy}
+              onClick={() => { resetTools(); void swarm.reset(); }}>Reset Level</button>
             <button className="reset-button" disabled={!level} onClick={() => void copyLevel()}>Copy JSON</button>
             <button className="reset-button mute-button" aria-pressed={muted} onClick={() => {
               soundEffects.setMuted(!muted);
               if (muted) soundEffects.unlock();
             }}>{muted ? "Unmute" : "Mute"}</button>
+            <button className="reset-button theme-toggle" aria-label="Dark mode" aria-pressed={theme === "dark"}
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+              <span data-active={theme === "dark"}>Dark</span> / <span data-active={theme === "light"}>Light</span>
+            </button>
           </div>
           {copyStatus && <p className="header-copy-status" role="status">
             {copyStatus.manualCopy ? "Select the JSON below to copy it." : "Copied"}
@@ -187,7 +202,7 @@ export default function Home() {
                 }}>Clear Marks</button>
               </div>
               <div className="canvas-wrap">
-                <LevelCanvas key={level?.id ?? "preview"} entities={entities} mode={swarm.mode} tool={tool}
+                <LevelCanvas key={level?.id ?? "preview"} theme={theme} entities={entities} mode={swarm.mode} tool={tool}
                   selectedId={selectedId} onSelect={setSelectedId} onEdit={swarm.edit} telemetry={swarm.telemetry}
                   deathPoints={swarm.deathPoints} maxReachPx={maxReachPx} />
               </div>
@@ -222,11 +237,19 @@ export default function Home() {
             </section>
           </section>
 
-          <aside className="sidebar" aria-label="Diagnosis and history">
+          <aside className="sidebar" aria-label="Diagnosis">
             <section className="side-card linter-card" aria-labelledby="linter-title">
               <div className="side-heading">
                 <h2 id="linter-title">Level Linter</h2>
               </div>
+              {swarm.appliedChanges.length > 0 && (
+                <>
+                  <h3 className="patch-heading">Applied changes</h3>
+                  <ul className="patch-list applied-changes">
+                    {swarm.appliedChanges.map((change, index) => <li key={index}>{change}</li>)}
+                  </ul>
+                </>
+              )}
               {swarm.analyzing ? (
                 <p className="linter-empty" role="status">Checking playtest results…</p>
               ) : diagnosisText ? (
@@ -240,40 +263,17 @@ export default function Home() {
                       </ul>
                       <button className="apply-button" disabled={swarm.busy || swarm.running}
                         onClick={() => { soundEffects.unlock(); resetTools(); void swarm.acceptFix(); }}>
-                        {swarm.busy ? "Saving version…" : `Apply Fix & Save v${currentVersion + 1}`}
+                        Apply Fix
                       </button>
                     </>
                   )}
                 </>
-              ) : (
+              ) : swarm.appliedChanges.length === 0 && (
                 <p className="linter-empty">{swarm.running ? "Playtest in progress." :
                   clearCount !== undefined && clearCount >= 40 ? "No fixes suggested." : "Run the swarm to check this level."}</p>
               )}
             </section>
 
-            <section className="side-card history-card" aria-labelledby="history-title">
-              <div className="side-heading">
-                <h2 id="history-title">Version History</h2>
-              </div>
-              {swarm.levels.length === 0 && <p className="history-loading">Loading saved versions…</p>}
-              <ul className="history-list">
-                {swarm.levels.map((saved) => {
-                  const runs = swarm.runsByLevel[saved.id] ?? [];
-                  const best = bestRun(runs);
-                  const changes = diffByLevel.get(saved.id);
-                  return <li key={saved.id}>
-                    <button className="history-row" onClick={() => changeVersion(saved.id)} aria-pressed={saved.id === level?.id}>
-                      <span className="history-version">v{saved.version}</span>
-                      <span className="history-title"><strong>{saved.name}</strong><small>{runs.length ? `${runs.length} ${runs.length === 1 ? "playtest" : "playtests"}` : "No playtests yet"}</small></span>
-                      {best && <span className="history-rate" title={`${best.cleared_count} of ${best.bot_count} cleared`}>{Math.round(100 * best.cleared_count / best.bot_count)}% <small>best</small></span>}
-                    </button>
-                    {changes && changes.length > 0 && <ul className="history-diffs" aria-label="Geometry changes">
-                      {changes.map((change) => <li key={change}>{change}</li>)}
-                    </ul>}
-                  </li>;
-                })}
-              </ul>
-            </section>
           </aside>
         </div>
       </main>
