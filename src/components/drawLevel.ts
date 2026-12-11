@@ -16,7 +16,18 @@ interface Scene {
   facing: number;
 }
 
-const mono = "ui-monospace, SFMono-Regular, Menlo, monospace";
+interface Gap {
+  start: number;
+  end: number;
+  y: number;
+}
+
+const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
+const INK = "#27272A";
+const GREEN = "#15803D";
+const BLUE = "#2563EB";
+const RED = "#DC2626";
+const AMBER = "#D97706";
 
 function line(ctx: CanvasRenderingContext2D, x: number, y: number, toX: number, toY: number) {
   ctx.beginPath();
@@ -25,99 +36,126 @@ function line(ctx: CanvasRenderingContext2D, x: number, y: number, toX: number, 
   ctx.stroke();
 }
 
-function grid(ctx: CanvasRenderingContext2D) {
-  const background = ctx.createLinearGradient(0, 0, 0, WORLD_HEIGHT);
-  background.addColorStop(0, "#0d1724");
-  background.addColorStop(1, "#08111d");
-  ctx.fillStyle = background;
+function drawGrid(ctx: CanvasRenderingContext2D) {
+  ctx.save();
+  ctx.fillStyle = "#FFFFFF";
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-  for (let x = 0; x < WORLD_WIDTH; x += 40) {
-    ctx.strokeStyle = x % 200 === 0 ? "#253748" : "#1a2a39";
-    line(ctx, x + 0.5, 0, x + 0.5, WORLD_HEIGHT);
-  }
-  for (let y = 0; y < WORLD_HEIGHT; y += 40) {
-    ctx.strokeStyle = y % 200 === 0 ? "#253748" : "#1a2a39";
-    line(ctx, 0, y + 0.5, WORLD_WIDTH, y + 0.5);
-  }
-  ctx.fillStyle = "#241821";
-  ctx.fillRect(0, WORLD_HEIGHT - 26, WORLD_WIDTH, 26);
-  ctx.strokeStyle = "#5e3646";
-  line(ctx, 0, WORLD_HEIGHT - 26, WORLD_WIDTH, WORLD_HEIGHT - 26);
-  ctx.fillStyle = "#967181";
-  ctx.font = `12px ${mono}`;
+  ctx.strokeStyle = "#F1F0EC";
+  for (let x = 40; x < WORLD_WIDTH; x += 40) line(ctx, x + 0.5, 0, x + 0.5, WORLD_HEIGHT);
+  for (let y = 40; y < WORLD_HEIGHT; y += 40) line(ctx, 0, y + 0.5, WORLD_WIDTH, y + 0.5);
+
+  const boundary = WORLD_HEIGHT - 26;
+  ctx.fillStyle = "#FAF9F6";
+  ctx.fillRect(0, boundary, WORLD_WIDTH, WORLD_HEIGHT - boundary);
+  ctx.strokeStyle = "#D4D4D8";
+  ctx.setLineDash([3, 5]);
+  line(ctx, 0, boundary + 0.5, WORLD_WIDTH, boundary + 0.5);
+  ctx.fillStyle = "#52525B";
+  ctx.font = `12px ${MONO}`;
   ctx.fillText("FALL BOUNDARY", 18, WORLD_HEIGHT - 8);
+  ctx.restore();
 }
 
-function drawEntity(ctx: CanvasRenderingContext2D, entity: LevelEntity, edit: boolean, selected: boolean) {
-  const { id, type, x, y, width, height } = entity;
+function drawFlag(ctx: CanvasRenderingContext2D, entity: LevelEntity) {
+  const { type, x, y, width, height } = entity;
+  const spawn = type === "spawn";
+  const color = spawn ? BLUE : GREEN;
+  const poleX = x + width * 0.2;
+  const flagY = y + height * 0.12;
+  const flagWidth = width * 0.72;
+  const flagHeight = height * 0.42;
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+  line(ctx, poleX, flagY, poleX, y + height);
+  ctx.fillRect(x + width * 0.05, y + height * 0.9, width * 0.72, height * 0.1);
+
+  if (spawn) {
+    ctx.beginPath();
+    ctx.moveTo(poleX, flagY);
+    ctx.lineTo(poleX + flagWidth, flagY + flagHeight / 2);
+    ctx.lineTo(poleX, flagY + flagHeight);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    const cellWidth = flagWidth / 4;
+    const cellHeight = flagHeight / 3;
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(poleX, flagY, flagWidth, flagHeight);
+    ctx.fillStyle = GREEN;
+    for (let row = 0; row < 3; row++) {
+      for (let col = row % 2; col < 4; col += 2) {
+        ctx.fillRect(poleX + col * cellWidth, flagY + row * cellHeight, cellWidth, cellHeight);
+      }
+    }
+    ctx.lineWidth = 1;
+    ctx.strokeRect(poleX, flagY, flagWidth, flagHeight);
+  }
+
+  ctx.fillStyle = color;
+  ctx.font = `700 14px ${MONO}`;
+  const label = spawn ? "SPAWN" : "GOAL";
+  const labelWidth = ctx.measureText(label).width;
+  const labelX = Math.max(8, Math.min(WORLD_WIDTH - labelWidth - 8, x + (width - labelWidth) / 2));
+  ctx.fillText(label, labelX, Math.max(16, y - 9));
+}
+
+function drawEntity(ctx: CanvasRenderingContext2D, entity: LevelEntity, selected: boolean) {
+  const { type, x, y, width, height } = entity;
   ctx.save();
 
   if (type === "platform") {
-    ctx.fillStyle = "#334155";
+    ctx.fillStyle = "#E7E5E4";
     ctx.fillRect(x, y, width, height);
-    ctx.fillStyle = "#253447";
-    ctx.fillRect(x, y + height - 4, width, 4);
-    ctx.fillStyle = "#5ee6a8";
-    ctx.fillRect(x, y, width, 4);
-    ctx.fillStyle = "#40546a";
-    for (let offset = 12; offset < width - 8; offset += 18) ctx.fillRect(x + offset, y + 10, 6, 2);
-    if (edit) {
-      ctx.fillStyle = "#a0b2c6";
-      ctx.font = `14px ${mono}`;
-      ctx.fillText(`${id} · ${Math.round(width)} px`, x, y + height + 23);
-    }
+    ctx.fillStyle = GREEN;
+    ctx.fillRect(x, y, width, Math.min(5, height));
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, width, height);
   } else if (type === "spike") {
     const teeth = Math.max(1, Math.round(width / 17));
-    ctx.fillStyle = "#ef4444";
-    ctx.strokeStyle = "#ff8e94";
+    ctx.fillStyle = RED;
     ctx.beginPath();
     ctx.moveTo(x, y + height);
     for (let i = 0; i < teeth; i++) {
       ctx.lineTo(x + (i + 0.5) * width / teeth, y);
       ctx.lineTo(x + (i + 1) * width / teeth, y + height);
     }
+    ctx.closePath();
     ctx.fill();
-    ctx.stroke();
   } else {
-    const spawn = type === "spawn";
-    const color = spawn ? "#06b6d4" : "#fbbf65";
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 16;
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 2;
-    if (spawn) {
-      ctx.fillRect(x, y + height - 5, width, 5);
-      ctx.beginPath();
-      ctx.arc(x + width / 2, y + height * 0.45, Math.min(width, height) * 0.25, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillRect(x + width / 2 - 2, y + height * 0.45 - 2, 4, 4);
-    } else {
-      ctx.beginPath();
-      ctx.roundRect(x + 3, y + 2, Math.max(1, width - 6), Math.max(1, height - 5), [10, 10, 2, 2]);
-      ctx.stroke();
-      ctx.fillStyle = "#80fac3";
-      ctx.fillRect(x + 5, y + height - 6, Math.max(1, width - 10), 4);
-      ctx.fillRect(x + width / 2 - 2, y + height / 2 - 4, 4, 8);
-    }
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = color;
-    ctx.font = `700 14px ${mono}`;
-    ctx.textAlign = "center";
-    ctx.fillText(type.toUpperCase(), x + width / 2, Math.max(15, y - 12));
+    drawFlag(ctx, entity);
   }
 
   if (selected) {
-    ctx.strokeStyle = "#c7fa73";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = BLUE;
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(x - 3, y - 3, width + 6, height + 6);
     if (type === "platform" || type === "spike") {
-      ctx.fillStyle = "#d9ff99";
-      ctx.fillRect(x + width - 4, y + height / 2 - 4, 8, 8);
-      ctx.fillRect(x + width / 2 - 4, y + height - 4, 8, 8);
-      ctx.fillRect(x + width - 4, y + height - 4, 8, 8);
+      ctx.fillStyle = "#FFFFFF";
+      const handles = [[x + width, y + height / 2], [x + width / 2, y + height], [x + width, y + height]];
+      for (const [handleX, handleY] of handles) {
+        ctx.fillRect(handleX - 4, handleY - 4, 8, 8);
+        ctx.strokeRect(handleX - 4, handleY - 4, 8, 8);
+      }
     }
   }
+  ctx.restore();
+}
+
+function drawDimensions(ctx: CanvasRenderingContext2D, entity: LevelEntity) {
+  const { id, x, y, width, height } = entity;
+  const label = `${id} · ${Number(width.toFixed(1))} px`;
+  ctx.save();
+  ctx.font = `14px ${MONO}`;
+  const labelWidth = Math.min(ctx.measureText(label).width, WORLD_WIDTH - 24);
+  const left = Math.max(8, Math.min(x, WORLD_WIDTH - labelWidth - 16));
+  const baseline = y + height + 23 < WORLD_HEIGHT - 29 ? y + height + 23 : Math.max(16, y - 12);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(left - 4, baseline - 14, labelWidth + 8, 19);
+  ctx.fillStyle = INK;
+  ctx.fillText(label, left, baseline, labelWidth);
   ctx.restore();
 }
 
@@ -127,136 +165,134 @@ function drawReach(ctx: CanvasRenderingContext2D, platform: LevelEntity, reach: 
   const originY = platform.y - botHeight / 2;
   const jumpHeight = jumpSpeed ** 2 / (2 * gravityY * gravityScale * dtMs ** 2);
   ctx.save();
-  ctx.setLineDash([8, 7]);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#bff37a";
+  ctx.setLineDash([6, 6]);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = BLUE;
   ctx.beginPath();
   ctx.moveTo(originX, originY);
   ctx.quadraticCurveTo(originX + reach / 2, originY - 2 * jumpHeight, originX + reach, originY);
   ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = "#c6ef9d";
-  ctx.font = `14px ${mono}`;
-  ctx.fillText(`${reach} px nominal reach`, Math.min(WORLD_WIDTH - 220, originX + reach / 2 - 75), Math.max(22, originY - jumpHeight - 12));
+  ctx.fillStyle = BLUE;
+  ctx.font = `14px ${MONO}`;
+  ctx.fillText(`${reach} px nominal reach`, Math.min(WORLD_WIDTH - 185, originX + reach / 2 - 75), Math.max(20, originY - jumpHeight - 12));
   ctx.restore();
 }
 
-function measureGaps(ctx: CanvasRenderingContext2D, entities: LevelEntity[], maxReachPx: number) {
+function platformGaps(entities: LevelEntity[]): Gap[] {
   const platforms = entities.filter(({ type }) => type === "platform").sort((a, b) => a.x - b.x);
+  return platforms.slice(1).map((right, index) => {
+    const left = platforms[index];
+    return { start: left.x + left.width, end: right.x, y: Math.max(left.y, right.y) };
+  }).filter(({ start, end }) => end > start);
+}
+
+function drawGapMeasurements(ctx: CanvasRenderingContext2D, gaps: Gap[], maxReachPx: number) {
   ctx.save();
   ctx.textAlign = "center";
-  ctx.font = `14px ${mono}`;
-  for (let i = 1; i < platforms.length; i++) {
-    const end = platforms[i].x;
-    const start = platforms[i - 1].x + platforms[i - 1].width;
+  ctx.font = `14px ${MONO}`;
+  for (const gap of gaps) {
+    const { start, end } = gap;
     if (end - start < 60) continue;
-    const y = Math.min(WORLD_HEIGHT - 55, Math.max(platforms[i].y, platforms[i - 1].y) + 75);
-    const long = end - start > maxReachPx;
-    ctx.strokeStyle = long ? "#98606d" : "#3d586c";
-    line(ctx, start, y - 6, start, y + 6);
-    line(ctx, end, y - 6, end, y + 6);
+    const y = Math.min(WORLD_HEIGHT - 58, gap.y + 70);
+    const tooFar = end - start > maxReachPx;
+    ctx.strokeStyle = tooFar ? RED : "#71717A";
+    line(ctx, start, y - 5, start, y + 5);
+    line(ctx, end, y - 5, end, y + 5);
     ctx.setLineDash([4, 5]);
     line(ctx, start, y, end, y);
     ctx.setLineDash([]);
-    ctx.fillStyle = long ? "#f0a0a8" : "#8da9bf";
-    ctx.fillText(`${Math.round(end - start)} px gap`, (start + end) / 2, y + 23);
+    ctx.fillStyle = tooFar ? "#B91C1C" : "#52525B";
+    ctx.fillText(`${Math.round(end - start)} px gap`, (start + end) / 2, y + 20);
   }
   ctx.restore();
 }
 
-function drawDeaths(ctx: CanvasRenderingContext2D, points: BotDeathPoint[], now: number) {
+function drawDeaths(ctx: CanvasRenderingContext2D, points: BotDeathPoint[], gaps: Gap[]) {
+  if (points.length === 0) return;
   ctx.save();
+  ctx.lineWidth = 1.75;
   for (const { x, y, reason } of points) {
-    const color = reason === "fall" ? "#f04765" : reason === "spike" ? "#fb905d" : "#b887fa";
-    const glow = ctx.createRadialGradient(x, y, 0, x, y, 29);
-    glow.addColorStop(0, `${color}38`);
-    glow.addColorStop(1, `${color}00`);
-    ctx.fillStyle = glow;
-    ctx.fillRect(x - 29, y - 29, 58, 58);
-    ctx.strokeStyle = `${color}99`;
+    ctx.strokeStyle = reason === "timeout" ? AMBER : RED;
     if (reason === "spike") {
-      line(ctx, x - 7, y - 7, x + 7, y + 7);
-      line(ctx, x + 7, y - 7, x - 7, y + 7);
-    } else if (reason === "timeout") {
-      ctx.strokeRect(x - 6, y - 6, 12, 12);
+      line(ctx, x - 5, y - 5, x + 5, y + 5);
+      line(ctx, x + 5, y - 5, x - 5, y + 5);
     } else {
       ctx.beginPath();
-      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.arc(x, y, reason === "timeout" ? 8 : 6, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
 
   const cluster = summarizeDeathClusters(points)[0];
   if (cluster && cluster.count >= 2) {
-    const text = `${cluster.count} ${cluster.reason.toUpperCase()} DEATHS`;
-    ctx.font = `700 15px ${mono}`;
-    const width = ctx.measureText(text).width + 26;
+    const names = { fall: "falls", spike: "spike hits", timeout: "timeouts" };
+    const gap = cluster.reason === "fall" ? gaps.find(({ start, end }) => cluster.x >= start && cluster.x <= end)
+      ?? gaps.find(({ end }) => cluster.x > end && cluster.x <= end + PHYSICS_CONFIG.botWidth * 3) : undefined;
+    const text = `${cluster.count} ${names[cluster.reason]}${gap ? ` · ${Math.round(gap.end - gap.start)} px gap` : ""}`;
+    ctx.font = `700 14px ${MONO}`;
+    const width = ctx.measureText(text).width + 22;
     const x = Math.max(12, Math.min(WORLD_WIDTH - width - 12, cluster.x - width / 2));
-    const y = Math.max(14, Math.min(WORLD_HEIGHT - 60, cluster.y - 62));
-    ctx.strokeStyle = "#e76e84";
-    ctx.globalAlpha = 0.72 + 0.22 * Math.sin(now / 300);
-    line(ctx, x + width / 2, y + 29, Math.max(12, Math.min(WORLD_WIDTH - 12, cluster.x)), Math.max(15, Math.min(WORLD_HEIGHT - 12, cluster.y)));
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "#371e2a";
-    ctx.fillRect(x, y, width, 30);
-    ctx.strokeRect(x, y, width, 30);
-    ctx.fillStyle = "#ffc2cb";
-    ctx.fillText(text, x + 13, y + 20);
+    const y = Math.max(12, Math.min(WORLD_HEIGHT - 67, cluster.y - 56));
+    const border = cluster.reason === "timeout" ? AMBER : RED;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = border;
+    line(ctx, x + width / 2, y + 28, Math.max(8, Math.min(WORLD_WIDTH - 8, cluster.x)), Math.max(8, Math.min(WORLD_HEIGHT - 8, cluster.y)));
+    ctx.fillStyle = cluster.reason === "timeout" ? "#FFFBEB" : "#FEF2F2";
+    ctx.fillRect(x, y, width, 28);
+    ctx.strokeRect(x, y, width, 28);
+    ctx.fillStyle = cluster.reason === "timeout" ? "#92400E" : "#991B1B";
+    ctx.fillText(text, x + 11, y + 19);
   }
   ctx.restore();
 }
 
-function drawCharacters(ctx: CanvasRenderingContext2D, scene: Scene) {
-  const { mode, telemetry, facing } = scene;
+function drawCharacters(ctx: CanvasRenderingContext2D, { mode, telemetry, facing }: Scene) {
   if (!telemetry || mode === "edit") return;
   const manual = mode === "manual";
   for (const { id, x, y, vx, vy, grounded } of telemetry.activePositions) {
     const hue = Number(id.split("_")[1]) * 137.508 % 360;
-    const turning = Math.max(-0.25, Math.min(0.25, 0.025 * vy + 0.02 * vx));
+    const { botWidth, botHeight } = PHYSICS_CONFIG;
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(manual ? 0 : turning);
-    ctx.globalAlpha = manual ? 1 : 0.74;
-    ctx.shadowBlur = manual ? 16 : 5;
-    ctx.fillStyle = manual ? "#4ee9ff" : `hsl(${hue} 88% 65%)`;
-    ctx.shadowColor = ctx.fillStyle;
-    const { botWidth, botHeight } = PHYSICS_CONFIG;
+    if (!manual) ctx.rotate(Math.max(-0.2, Math.min(0.2, 0.02 * (vx + vy))));
+    ctx.fillStyle = manual ? "#93C5FD" : `hsl(${hue} 54% 74%)`;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(-botWidth / 2, -botHeight / 2, botWidth, botHeight, 4);
+    ctx.roundRect(-botWidth / 2, -botHeight / 2, botWidth, botHeight, botWidth / 2);
     ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = "#10293a";
-    ctx.fillRect(manual && facing < 0 ? -10 : -1, -8, 11, 6);
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    const visorX = manual && facing < 0 ? -7 : 2;
+    line(ctx, visorX, -5, visorX + 5, -5);
     if (manual) {
-      ctx.fillStyle = grounded ? "#9df5b8" : "#7beeff";
+      ctx.fillStyle = INK;
       ctx.textAlign = "center";
-      ctx.font = `12px ${mono}`;
-      ctx.fillText(grounded ? "GROUNDED" : "AIRBORNE", 0, -27);
+      ctx.font = `12px ${MONO}`;
+      ctx.fillText(grounded ? "GROUNDED" : "AIRBORNE", 0, -25);
     }
     ctx.restore();
   }
-
-  if (mode === "swarm") {
-    const x = WORLD_WIDTH - 170;
-    ctx.fillStyle = "#172822";
-    ctx.fillRect(x, 18, 150, 34);
-    ctx.strokeStyle = "#3f6551";
-    ctx.strokeRect(x, 18, 150, 34);
-    ctx.fillStyle = "#b9fab9";
-    ctx.font = `700 15px ${mono}`;
-    ctx.fillText(`CLEARED ${telemetry.clearedCount}/50`, x + 11, 40);
-  }
 }
 
-export function drawLevel(ctx: CanvasRenderingContext2D, scene: Scene, now: number) {
-  grid(ctx);
+export function drawLevel(ctx: CanvasRenderingContext2D, scene: Scene) {
   const edit = scene.mode === "edit";
-  if (edit) measureGaps(ctx, scene.entities, scene.maxReachPx);
-  for (const entity of scene.entities) drawEntity(ctx, entity, edit, edit && entity.id === scene.selectedId);
+  const gaps = edit || scene.deathPoints.length ? platformGaps(scene.entities) : [];
+  drawGrid(ctx);
+  if (edit) drawGapMeasurements(ctx, gaps, scene.maxReachPx);
+
   const activePlatform = edit && scene.entities.find(({ id, type }) =>
     type === "platform" && id === (scene.hoveredId ?? scene.selectedId),
   );
   if (activePlatform) drawReach(ctx, activePlatform, scene.maxReachPx);
-  drawDeaths(ctx, scene.deathPoints, now);
+  for (const entity of scene.entities) {
+    drawEntity(ctx, entity, edit && entity.id === scene.selectedId);
+  }
+  if (edit) {
+    for (const entity of scene.entities) {
+      if (entity.type === "platform" && (entity.id === scene.hoveredId || entity.id === scene.selectedId)) drawDimensions(ctx, entity);
+    }
+  }
+  drawDeaths(ctx, scene.deathPoints, gaps);
   drawCharacters(ctx, scene);
 }
