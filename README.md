@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PlaySwarm
 
-## Getting Started
+PlaySwarm is a level linter for 2D platformers. You draw a level, 50 bots play it at once, and the linter shows where they died and suggests geometry fixes. Applying a fix reruns the swarm on the patched level so you can compare clear counts before and after.
 
-First, run the development server:
+## Features
+
+- **Canvas builder:** a 1280 × 640 drafting board with a 10 px snap. Tools: Move / Resize, Draw Platform, Draw Spike, Place Spawn, Place Goal, Delete Selected, Clear Marks.
+- **50-bot swarm:** "Run 50 Bots" simulates the whole swarm and records clears, average reach and deaths (fall, spike, timeout). Each death is marked on the board.
+- **Play it yourself:** "Play Myself" lets you play the level with A/D and Space.
+- **Level Linter:** if fewer than 40 bots clear the level, the linter explains why and proposes platform changes. The AI diagnosis runs through Groq, with a deterministic fallback when no key is set.
+- **Apply Fix:** applies the patch to the current level, lists the changes in the Linter sidebar, then reruns the swarm automatically to check the fix.
+- **Presets:** Broken Chasm, Spike Gauntlet and Sky Staircase. "Reset Level" puts back the original geometry of the selected preset.
+- **Dark / Light theme:** dark is the default. The choice is saved in `localStorage` under `playswarm-theme`. Both themes use flat colors with no gradients.
+- **Copy JSON:** copies the current level as JSON.
+
+## Getting started
 
 ```bash
+npm install
+cp .env.example .env.local   # then fill in the values
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Environment variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL, used to save levels and playtest runs |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key |
+| `GROQ_API_KEY` | Groq key for the AI diagnosis in `/api/diagnose` |
+| `GROQ_MODEL` | Groq model, `openai/gpt-oss-20b` by default |
 
-## Learn More
+Every variable is optional. Without Supabase, levels are saved in the browser's `localStorage`. Without Groq, the linter uses its built-in deterministic diagnosis. To set up the database, run [`supabase/schema.sql`](supabase/schema.sql) in your Supabase project.
 
-To learn more about Next.js, take a look at the following resources:
+## Scripts
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the dev server |
+| `npm run build` | Build for production |
+| `npm run start` | Serve the production build |
+| `npm run lint` | Run ESLint |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Project layout
 
-## Deploy on Vercel
+```
+src/
+  app/
+    page.tsx              Workspace UI: header, toolbar, telemetry, Linter sidebar
+    globals.css           Theme variables and styles
+    api/diagnose/         AI diagnosis and patch endpoint (Groq, with fallback)
+  components/
+    LevelCanvas.tsx       Canvas and its pointer editing tools
+    drawLevel.ts          Draws the board in dark and light themes
+  lib/
+    usePlaySwarm.ts       Workspace state: editing, swarm runs, fixes, persistence
+    physics/              Simulation, jump metrics, constants, presets
+    patches/              Patch application, level diffs, fallback diagnosis
+    supabase/             Supabase client and level storage with local fallback
+    audio/                Sound effects
+supabase/schema.sql       Database schema
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Stack
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Next.js 16, React 19, TypeScript, matter-js, Supabase and Groq (through the OpenAI SDK).
